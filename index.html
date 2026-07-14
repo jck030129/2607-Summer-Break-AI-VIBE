@@ -572,6 +572,11 @@
           </div>
 
           <div class="info-card">
+            <div class="label">Supabase 저장 상태</div>
+            <div class="mini" id="saveStatus">연결 준비 중...</div>
+          </div>
+
+          <div class="info-card">
             <div class="label">사용 방법</div>
             <div class="mini">
               1. <strong>추첨하기</strong>를 누른다.<br />
@@ -592,10 +597,12 @@
       const drawBtn = document.getElementById("drawBtn");
       const resetBtn = document.getElementById("resetBtn");
       const stageEl = document.getElementById("stage");
+      const saveStatusEl = document.getElementById("saveStatus");
 
       let round = 1;
       const history = [];
       let isDrawing = false;
+      let isSaving = false;
 
       function padRound(value) {
         return `#${String(value).padStart(3, "0")}`;
@@ -650,6 +657,74 @@
         });
       }
 
+      function setSaveStatus(message, tone = "normal") {
+        saveStatusEl.textContent = message;
+        saveStatusEl.style.color =
+          tone === "error" ? "#b42318" : tone === "success" ? "#16794c" : "";
+      }
+
+      async function loadSavedHistory() {
+        try {
+          const response = await fetch("/api/draws?limit=5");
+          if (!response.ok) {
+            throw new Error("Failed to load saved draws");
+          }
+
+          const data = await response.json();
+          if (Array.isArray(data.items) && data.items.length > 0) {
+            history.length = 0;
+            data.items.forEach((item) => {
+              history.push({
+                round: item.round_label || padRound(item.round_number),
+                numbers: item.numbers,
+              });
+            });
+
+            const latest = data.items[0];
+            round = (latest.round_number || 0) + 1;
+            roundEl.textContent = padRound(round);
+            renderHistory();
+            setSaveStatus("Supabase에서 최근 기록을 불러왔어요.", "success");
+          } else {
+            setSaveStatus("Supabase는 연결되었지만 아직 저장된 기록이 없어요.");
+          }
+        } catch (error) {
+          setSaveStatus("Supabase 저장을 못 찾으면 로컬 미리보기로 동작해요.", "error");
+        }
+      }
+
+      async function saveDraw(numbers) {
+        if (isSaving) {
+          return;
+        }
+
+        isSaving = true;
+
+        try {
+          const response = await fetch("/api/draws", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              round_number: round - 1,
+              round_label: padRound(round - 1),
+              numbers,
+            }),
+          });
+
+          if (!response.ok) {
+            throw new Error("Failed to save draw");
+          }
+
+          setSaveStatus("이번 추첨 결과를 Supabase에 저장했어요.", "success");
+        } catch (error) {
+          setSaveStatus("저장 실패. Vercel 환경변수와 Supabase 테이블을 확인하세요.", "error");
+        } finally {
+          isSaving = false;
+        }
+      }
+
       function performDraw() {
         if (isDrawing) {
           return;
@@ -667,6 +742,7 @@
         roundEl.textContent = padRound(round);
         round += 1;
         renderHistory();
+        saveDraw(numbers);
 
         window.setTimeout(() => {
           stageEl.classList.remove("is-drawing");
@@ -692,7 +768,9 @@
       resetBtn.addEventListener("click", resetApp);
 
       renderHistory();
-      performDraw();
+      loadSavedHistory().finally(() => {
+        performDraw();
+      });
     </script>
   </body>
 </html>
